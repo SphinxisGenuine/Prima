@@ -106,10 +106,20 @@ export function DuckLake({ onEmitRipple, scrollVelocityRef }: DuckLakeProps) {
 
     let rafId = 0
     let lastNow = performance.now()
+    let inView = false
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        inView = entries.some((e) => e.isIntersecting)
+        if (inView) lastNow = performance.now()
+      },
+      { rootMargin: '120px 0px' },
+    )
+    observer.observe(canvas)
 
     const tick = (now: number) => {
       rafId = requestAnimationFrame(tick)
-      if (document.hidden) {
+      if (document.hidden || !inView) {
         lastNow = now
         return
       }
@@ -263,6 +273,7 @@ export function DuckLake({ onEmitRipple, scrollVelocityRef }: DuckLakeProps) {
     return () => {
       cancelled = true
       cancelAnimationFrame(rafId)
+      observer.disconnect()
       window.removeEventListener('resize', resize)
       if (thoughtTimerRef.current !== null) window.clearTimeout(thoughtTimerRef.current)
       audioCtx?.close().catch(() => {})

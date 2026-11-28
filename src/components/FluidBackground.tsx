@@ -323,6 +323,7 @@ export function FluidBackground({ contained = false, onRippleReady }: FluidBackg
     }
 
     let paused = document.hidden
+    let inView = !contained
     let lastNow = performance.now()
     let slowFrames = 0
     let fastFrames = 0
@@ -333,6 +334,18 @@ export function FluidBackground({ contained = false, onRippleReady }: FluidBackg
       if (!paused) {
         lastNow = performance.now()
       }
+    }
+
+    let observer: IntersectionObserver | null = null
+    if (contained) {
+      observer = new IntersectionObserver(
+        (entries) => {
+          inView = entries.some((e) => e.isIntersecting)
+          if (inView) lastNow = performance.now()
+        },
+        { rootMargin: '120px 0px' },
+      )
+      observer.observe(canvas)
     }
 
     window.addEventListener('resize', applySize)
@@ -346,7 +359,7 @@ export function FluidBackground({ contained = false, onRippleReady }: FluidBackg
 
     const animate = (now: number) => {
       rafId = requestAnimationFrame(animate)
-      if (paused) return
+      if (paused || !inView) return
 
       const rawDtMs = now - lastNow
       lastNow = now
@@ -408,6 +421,7 @@ export function FluidBackground({ contained = false, onRippleReady }: FluidBackg
 
     return () => {
       cancelAnimationFrame(rafId)
+      observer?.disconnect()
       window.removeEventListener('resize', applySize)
       window.removeEventListener('mousemove', onMouseMove)
       window.removeEventListener('mousedown', onMouseDown)

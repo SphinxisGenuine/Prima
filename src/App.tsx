@@ -8,6 +8,7 @@ import { AmbientAudio } from './AmbientAudio'
 import { FluidBackground } from './components/FluidBackground'
 import { useFluidEnergy } from './components/useFluidEnergy'
 import { DuckLake } from './components/DuckLake'
+import { WaxSealNote } from './components/WaxSealNote'
 import './App.css'
 
 // ========= SETTINGS =========
@@ -23,6 +24,7 @@ interface FramesMeta {
 function App() {
   const [loaderDone, setLoaderDone] = useState(false)
   const [copied, setCopied] = useState(false)
+  const [copiedFromNote, setCopiedFromNote] = useState(false)
   const [cordVisible, setCordVisible] = useState(false)
   const [cordPulled, setCordPulled] = useState(false)
   const fluidEnergy = useFluidEnergy()
@@ -43,8 +45,13 @@ function App() {
   const designPageRef = useRef<HTMLDivElement>(null)
   const finalSectionRef = useRef<HTMLElement>(null)
   const finalInnerRef = useRef<HTMLDivElement>(null)
+  const finalRuleRef = useRef<HTMLDivElement>(null)
   const arrowPathRef = useRef<SVGPathElement>(null)
   const arrowHeadRef = useRef<SVGSVGElement>(null)
+  const lakeArrowWrapRef = useRef<HTMLDivElement>(null)
+  const lakeArrowSvgRef = useRef<SVGSVGElement>(null)
+  const lakeArrowPathRef = useRef<SVGPathElement>(null)
+  const lakeArrowHeadRef = useRef<SVGSVGElement>(null)
   const threadRef = useRef<HTMLDivElement>(null)
   const lakeRippleRef = useRef<((u: number, v: number, strength?: number) => void) | null>(null)
   const lenisRef = useRef<Lenis | null>(null)
@@ -276,9 +283,15 @@ function App() {
         }
       })
 
-    const onCopy = () => {
-      const selected = window.getSelection()?.toString().trim()
+    const onCopy = (e: ClipboardEvent) => {
+      const sel = window.getSelection()
+      const selected = sel?.toString().trim()
       if (!selected) return
+      const anchor = sel?.anchorNode
+      const targetEl =
+        (anchor instanceof Element ? anchor : anchor?.parentElement) ??
+        (e.target instanceof Element ? e.target : null)
+      setCopiedFromNote(Boolean(targetEl?.closest('.sealed-note-panel')))
       setCopied(true)
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current)
       copyTimerRef.current = window.setTimeout(() => setCopied(false), 2000)
@@ -318,6 +331,8 @@ function App() {
     ) {
       return
     }
+
+    let onLakeResize: (() => void) | null = null
 
     const ctx = gsap.context(() => {
       const totalLen = arrowPath.getTotalLength()
@@ -425,11 +440,110 @@ function App() {
           },
         )
       }
+
+      // Subtle maroon arrow growing on scroll from Duck Lake section (top-left) right to TO CONCLUDE
+      const lakeArrowWrap = lakeArrowWrapRef.current
+      const lakeArrowSvg = lakeArrowSvgRef.current
+      const lakeArrowPath = lakeArrowPathRef.current
+      const lakeArrowHead = lakeArrowHeadRef.current
+      const finalRule = finalRuleRef.current
+
+      if (finalSection && finalRule && lakeArrowWrap && lakeArrowSvg && lakeArrowPath && lakeArrowHead) {
+        const arrowDraw = { p: 0 }
+        let lakeLen = 1
+
+        const updateLakeArrowGeometry = () => {
+          const w = finalSection.clientWidth || window.innerWidth
+          const vh = window.innerHeight || 800
+          const topOffsetPx = Math.round(0.94 * vh)
+
+          let ruleX = 0
+          let ruleY = 0
+          let cur: HTMLElement | null = finalRule
+          while (cur && cur !== finalSection) {
+            ruleX += cur.offsetLeft
+            ruleY += cur.offsetTop
+            cur = cur.offsetParent as HTMLElement | null
+          }
+
+          const endX = ruleX + 24
+          const endY = topOffsetPx + ruleY - 6
+          const h = Math.ceil(endY + 20)
+
+          lakeArrowWrap.style.top = `-${topOffsetPx}px`
+          lakeArrowWrap.style.height = `${h}px`
+          lakeArrowSvg.setAttribute('viewBox', `0 0 ${w} ${h}`)
+
+          let d: string
+          if (w > 800) {
+            const sx = w * 0.036
+            const sy = vh * 0.025
+            const cx = w * 0.475
+            d = [
+              `M ${sx.toFixed(1)} ${sy.toFixed(1)}`,
+              `C ${(w * 0.15).toFixed(1)} ${(vh * 0.015).toFixed(1)}, ${(w * 0.35).toFixed(1)} ${(vh * 0.035).toFixed(1)}, ${cx.toFixed(1)} ${(vh * 0.16).toFixed(1)}`,
+              `C ${(cx + w * 0.045).toFixed(1)} ${(vh * 0.23).toFixed(1)}, ${(cx + w * 0.02).toFixed(1)} ${(vh * 0.36).toFixed(1)}, ${(cx - w * 0.005).toFixed(1)} ${(vh * 0.43).toFixed(1)}`,
+              `C ${(cx - w * 0.03).toFixed(1)} ${(vh * 0.50).toFixed(1)}, ${(cx + w * 0.04).toFixed(1)} ${(vh * 0.53).toFixed(1)}, ${(cx + w * 0.015).toFixed(1)} ${(vh * 0.45).toFixed(1)}`,
+              `C ${(cx - w * 0.01).toFixed(1)} ${(vh * 0.38).toFixed(1)}, ${(cx - w * 0.04).toFixed(1)} ${(vh * 0.48).toFixed(1)}, ${cx.toFixed(1)} ${(vh * 0.61).toFixed(1)}`,
+              `C ${(cx + w * 0.025).toFixed(1)} ${(vh * 0.78).toFixed(1)}, ${endX.toFixed(1)} ${(endY - 85).toFixed(1)}, ${endX.toFixed(1)} ${endY.toFixed(1)}`,
+            ].join(' ')
+          } else {
+            const sx = w * 0.05
+            const sy = vh * 0.02
+            d = [
+              `M ${sx.toFixed(1)} ${sy.toFixed(1)}`,
+              `C ${(w * 0.18).toFixed(1)} ${(vh * 0.02).toFixed(1)}, ${(w * 0.28).toFixed(1)} ${(vh * 0.25).toFixed(1)}, ${(w * 0.18).toFixed(1)} ${(vh * 0.52).toFixed(1)}`,
+              `C ${(w * 0.12).toFixed(1)} ${(vh * 0.70).toFixed(1)}, ${endX.toFixed(1)} ${(endY - 70).toFixed(1)}, ${endX.toFixed(1)} ${endY.toFixed(1)}`,
+            ].join(' ')
+          }
+
+          lakeArrowPath.setAttribute('d', d)
+          lakeLen = lakeArrowPath.getTotalLength()
+          lakeArrowPath.style.strokeDasharray = `${lakeLen}`
+          lakeArrowPath.style.strokeDashoffset = `${(lakeLen * (1 - arrowDraw.p)).toFixed(2)}`
+          lakeArrowHead.style.left = `${endX.toFixed(1)}px`
+          lakeArrowHead.style.top = `${endY.toFixed(1)}px`
+        }
+
+        updateLakeArrowGeometry()
+        gsap.set(lakeArrowHead, { opacity: 0 })
+
+        const lakeArrowTl = gsap.timeline({
+          scrollTrigger: {
+            trigger: finalSection,
+            start: 'top 108%',
+            end: 'top 60%',
+            scrub: true,
+          },
+        })
+        lakeArrowTl.to(
+          arrowDraw,
+          {
+            p: 1,
+            ease: 'power1.out',
+            duration: 86,
+            onUpdate: () => {
+              lakeArrowPath.style.strokeDashoffset = `${(lakeLen * (1 - arrowDraw.p)).toFixed(2)}`
+            },
+          },
+          0,
+        )
+        lakeArrowTl.fromTo(
+          lakeArrowHead,
+          { opacity: 0 },
+          { opacity: 1, ease: 'none', duration: 14 },
+          86,
+        )
+
+        onLakeResize = updateLakeArrowGeometry
+        window.addEventListener('resize', onLakeResize)
+      }
     })
 
     ScrollTrigger.refresh()
 
     return () => {
+      if (onLakeResize) window.removeEventListener('resize', onLakeResize)
       ctx.revert()
     }
   }, [cordPulled])
@@ -482,7 +596,6 @@ function App() {
         <div className="loader-monogram" aria-hidden="true">
           V
         </div>
-        <div className="loader-epigraph">SYSTEMS &middot; FIRST PRINCIPLES</div>
         <div id="pct" ref={pctRef}>
           0%
         </div>
@@ -640,20 +753,40 @@ function App() {
           </section>
 
           <section className="after" id="more" ref={finalSectionRef}>
+            <div className="lake-arrow-wrap" ref={lakeArrowWrapRef} aria-hidden="true">
+              <svg className="lake-arrow-svg" ref={lakeArrowSvgRef}>
+                <path ref={lakeArrowPathRef} className="lake-arrow-path" />
+              </svg>
+              <svg
+                ref={lakeArrowHeadRef}
+                className="lake-arrow-head-svg"
+                viewBox="0 0 16 16"
+                aria-hidden="true"
+              >
+                <path className="lake-arrow-head" d="M 4 5 L 8 11 L 12 5" />
+              </svg>
+            </div>
             <div className="final-inner" ref={finalInnerRef}>
-              <div className="final-rule" aria-hidden="true" />
-              <small>TO CONCLUDE</small>
-              <h2>Still Learning, Always Scaling</h2>
-              <p>
-                At the core of everything I do, I love systems&mdash;I love scaling them, tracing
-                how they behave under pressure, and identifying the bottlenecks that hold them back.
-              </p>
-              <p>
-                I&rsquo;m still learning and growing every day, actively seeking out harder
-                problems to tackle so I can become stronger. More than anything, I want to be in a
-                place where I can genuinely make a difference&mdash;and learn deeply by facing real
-                people and real customers.
-              </p>
+              <div className="final-hero-row">
+                <div className="final-hero-copy">
+                  <div className="final-rule" ref={finalRuleRef} aria-hidden="true" />
+                  <small>TO CONCLUDE</small>
+                  <h2>Still Learning, Always Scaling</h2>
+                  <p>
+                    At the core of everything I do, I love systems&mdash;I love scaling them,
+                    tracing how they behave under pressure, and identifying the bottlenecks that
+                    hold them back.
+                  </p>
+                  <p>
+                    I&rsquo;m still learning and growing every day, actively seeking out harder
+                    problems to tackle so I can become stronger. More than anything, I want to be in
+                    a place where I can genuinely make a difference&mdash;and learn deeply by facing
+                    real people and real customers.
+                  </p>
+                </div>
+
+                <WaxSealNote />
+              </div>
 
               {/* Put your resume image in public/resume.png */}
               <div className="final-links">
@@ -733,9 +866,13 @@ function App() {
         </>
       )}
 
-      <div className={`copy-toast${copied ? ' show' : ''}`} role="status" aria-live="polite">
+      <div
+        className={`copy-toast${copied ? ' show' : ''}${copiedFromNote ? ' from-note' : ''}`}
+        role="status"
+        aria-live="polite"
+      >
         <span aria-hidden="true" />
-        COPIED TO CLIPBOARD
+        {copiedFromNote ? 'COPIED FROM THE NOTE' : 'COPIED TO CLIPBOARD'}
       </div>
 
       <AmbientAudio />
