@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import * as THREE from 'three'
-import { fluidConfig } from './fluidConfig.js'
-import { publishFluidEnergy } from './useFluidEnergy'
+import { fluidConfig } from '../config/fluidConfig'
+import { publishFluidEnergy } from '../hooks/useFluidEnergy'
 
 const MAX_RIPPLES = 10
 

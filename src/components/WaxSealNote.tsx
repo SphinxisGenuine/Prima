@@ -191,43 +191,27 @@ function createCrackTexture(): HTMLCanvasElement {
   return c
 }
 
-// Reusable AudioContext for soft synthesized crack sound
-let sharedCrackCtx: AudioContext | null = null
-function playSoftCrackSound() {
-  try {
-    const AudioCtx =
-      window.AudioContext ||
-      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-    if (!AudioCtx) return
-    if (!sharedCrackCtx || sharedCrackCtx.state === 'closed') {
-      sharedCrackCtx = new AudioCtx()
-    }
-    const ctx = sharedCrackCtx
-    if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => {})
-    }
-    const dur = 0.22
-    const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate)
-    const data = buf.getChannelData(0)
-    for (let i = 0; i < data.length; i++) {
-      const env = Math.pow(1 - i / data.length, 3.2)
-      data[i] = (Math.random() * 2 - 1) * env
-    }
-    const src = ctx.createBufferSource()
-    src.buffer = buf
-    const filter = ctx.createBiquadFilter()
-    filter.type = 'bandpass'
-    filter.frequency.value = 950
-    filter.Q.value = 1.4
-    const gain = ctx.createGain()
-    gain.gain.value = 0.14
-    src.connect(filter)
-    filter.connect(gain)
-    gain.connect(ctx.destination)
-    src.start()
-  } catch {
-    // Ignore audio errors
+// Soft synthesized crack fallback if /crack sound.mp3 has not decoded yet
+function playFallbackCrack(ctx: AudioContext) {
+  const dur = 0.22
+  const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate)
+  const data = buf.getChannelData(0)
+  for (let i = 0; i < data.length; i++) {
+    const env = Math.pow(1 - i / data.length, 3.2)
+    data[i] = (Math.random() * 2 - 1) * env
   }
+  const src = ctx.createBufferSource()
+  src.buffer = buf
+  const filter = ctx.createBiquadFilter()
+  filter.type = 'bandpass'
+  filter.frequency.value = 950
+  filter.Q.value = 1.4
+  const gain = ctx.createGain()
+  gain.gain.value = 0.055
+  src.connect(filter)
+  filter.connect(gain)
+  gain.connect(ctx.destination)
+  src.start()
 }
 
 // ============================================================================
@@ -396,8 +380,80 @@ export function WaxSealNote() {
   const phaseRef = useRef<SealPhase>('sealed')
   const mouseDownOnBackdropRef = useRef(false)
   const noteCopyTimerRef = useRef<number | null>(null)
+  const audioCtxRef = useRef<AudioContext | null>(null)
+  const crackBufRef = useRef<{ buffer: AudioBuffer; offset: number } | null>(null)
   const triggerCrackRef = useRef<((u: number, v: number) => void) | null>(null)
   const resetSealRef = useRef<(() => void) | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+    const ctx = AudioCtx ? new AudioCtx() : null
+    audioCtxRef.current = ctx
+
+    if (ctx) {
+      fetch('/crack%20sound.mp3')
+        .then((r) => r.arrayBuffer())
+        .then((arr) => ctx.decodeAudioData(arr))
+        .then((buffer) => {
+          if (cancelled) return
+          const data = buffer.getChannelData(0)
+          let firstSound = 0
+          for (let i = 0; i < data.length; i++) {
+            if (Math.abs(data[i]) > 0.015) {
+              firstSound = Math.max(0, i / buffer.sampleRate - 0.004)
+              break
+            }
+          }
+          crackBufRef.current = { buffer, offset: firstSound }
+        })
+        .catch(() => {})
+    }
+
+    return () => {
+      cancelled = true
+      ctx?.close().catch(() => {})
+      audioCtxRef.current = null
+      crackBufRef.current = null
+    }
+  }, [])
+
+  const playCrackSound = useCallback(() => {
+    try {
+      const ctx = audioCtxRef.current
+      if (!ctx) return
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {})
+      }
+      const decoded = crackBufRef.current
+      if (!decoded) {
+        playFallbackCrack(ctx)
+        return
+      }
+      const now = ctx.currentTime
+      const src = ctx.createBufferSource()
+      const filter = ctx.createBiquadFilter()
+      const gain = ctx.createGain()
+
+      src.buffer = decoded.buffer
+      filter.type = 'lowpass'
+      filter.frequency.value = 1350
+      filter.Q.value = 0.6
+
+      // Subtle, quiet wax crack
+      gain.gain.setValueAtTime(0.001, now)
+      gain.gain.linearRampToValueAtTime(0.055, now + 0.01)
+
+      src.connect(filter)
+      filter.connect(gain)
+      gain.connect(ctx.destination)
+      src.start(0, decoded.offset)
+    } catch {
+      // Ignore audio errors
+    }
+  }, [])
 
   useEffect(() => {
     phaseRef.current = phase
@@ -625,7 +681,6 @@ export function WaxSealNote() {
         crackProgress = 0.001
         shatterTime = 0
         setPhase('cracking')
-        playSoftCrackSound()
       }
 
       resetSealRef.current = () => {
@@ -877,6 +932,7 @@ export function WaxSealNote() {
 
   const handleSealClick = (e: React.MouseEvent<HTMLButtonElement>) => {
     if (phase !== 'sealed') return
+    playCrackSound()
     if (reducedMotion) {
       setPhase('open')
       return
