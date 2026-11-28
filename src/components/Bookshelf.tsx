@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useSelectSound } from '../hooks/useSelectSound'
 
 export interface Book {
   title: string
@@ -52,101 +53,37 @@ export function Bookshelf({ visible }: BookshelfProps) {
 
   const doorRef = useRef<HTMLDivElement>(null)
   const swooshRef = useRef<HTMLAudioElement | null>(null)
-  const audioCtxRef = useRef<AudioContext | null>(null)
-  const selectBufferRef = useRef<{ buffer: AudioBuffer; offset: number } | null>(null)
-  const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set())
   const dragRef = useRef({ active: false, startX: 0, width: 1, moved: false, pct: 0 })
-  const audioLoadedRef = useRef(false)
+  const { play: playBookSelect, stopAll: stopSelectSounds, resume: resumeSelectAudio } =
+    useSelectSound({ enabled: visible, gain: 0.24 })
 
   useEffect(() => {
-    if (!visible || audioLoadedRef.current) return
-    audioLoadedRef.current = true
-
+    if (!visible) return
     const swoosh = new Audio('/swoosh.mp3')
     swoosh.preload = 'auto'
     swoosh.volume = 0.7
     swooshRef.current = swoosh
 
-    let cancelled = false
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-    const ctx = AudioCtx ? new AudioCtx() : null
-    audioCtxRef.current = ctx
-
-    if (ctx) {
-      fetch('/select%20sound.mp3')
-        .then((r) => r.arrayBuffer())
-        .then((arr) => ctx.decodeAudioData(arr))
-        .then((buffer) => {
-          if (cancelled) return
-          // Trim any leading silence so hover feedback is instantaneous
-          const data = buffer.getChannelData(0)
-          let firstSound = 0
-          for (let i = 0; i < data.length; i++) {
-            if (Math.abs(data[i]) > 0.015) {
-              firstSound = Math.max(0, i / buffer.sampleRate - 0.004)
-              break
-            }
-          }
-          selectBufferRef.current = { buffer, offset: firstSound }
-        })
-        .catch(() => {})
-    }
-
-    const activeSources = activeSourcesRef.current
     return () => {
-      cancelled = true
-      audioLoadedRef.current = false
       swoosh.pause()
       swooshRef.current = null
-      activeSources.forEach((src) => {
-        try {
-          src.stop()
-        } catch {
-          // Ignore already stopped source
-        }
-      })
-      activeSources.clear()
-      ctx?.close().catch(() => {})
-      audioCtxRef.current = null
-      selectBufferRef.current = null
     }
   }, [visible])
 
   const playSelectSound = (index: number) => {
-    const ctx = audioCtxRef.current
-    const decoded = selectBufferRef.current
-    if (!open || !ctx || !decoded) return
-    if (ctx.state === 'suspended') {
-      ctx.resume().catch(() => {})
-    }
-    const source = ctx.createBufferSource()
-    const gain = ctx.createGain()
-    source.buffer = decoded.buffer
-    source.playbackRate.value = 0.96 + (index % 4) * 0.04
-    gain.gain.value = 0.24
-    source.connect(gain)
-    gain.connect(ctx.destination)
-    activeSourcesRef.current.add(source)
-    source.onended = () => activeSourcesRef.current.delete(source)
-    source.start(0, decoded.offset)
+    if (!open) return
+    playBookSelect(index)
   }
 
   const closeShelf = () => {
     setOpen(false)
     setHoveredBook(null)
-    activeSourcesRef.current.forEach((src) => {
-      try {
-        src.stop()
-      } catch {
-        // Ignore already stopped source
-      }
-    })
-    activeSourcesRef.current.clear()
+    stopSelectSounds()
   }
 
   const openShelf = () => {
     setOpen(true)
-    audioCtxRef.current?.resume().catch(() => {})
+    resumeSelectAudio()
     const audio = swooshRef.current
     if (audio) {
       audio.currentTime = 0

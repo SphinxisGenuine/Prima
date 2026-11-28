@@ -1,23 +1,17 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import Lenis from 'lenis'
 import { PullCord } from './components/PullCord'
+import { Bookshelf } from './components/Bookshelf'
 import { AmbientAudio } from './components/AmbientAudio'
 import { FluidBackground } from './components/FluidBackground'
+import { DuckLake } from './components/DuckLake'
+import { WaxSealNote } from './components/WaxSealNote'
 import { MobileNotice } from './components/MobileNotice'
 import { useFluidEnergy } from './hooks/useFluidEnergy'
+import { useSelectSound } from './hooks/useSelectSound'
 import './App.css'
-
-const Bookshelf = lazy(() =>
-  import('./components/Bookshelf').then((m) => ({ default: m.Bookshelf })),
-)
-const DuckLake = lazy(() =>
-  import('./components/DuckLake').then((m) => ({ default: m.DuckLake })),
-)
-const WaxSealNote = lazy(() =>
-  import('./components/WaxSealNote').then((m) => ({ default: m.WaxSealNote })),
-)
 
 // ========= SETTINGS =========
 const LOOKAHEAD = 14 // frames pre-decoded around the current one
@@ -48,6 +42,10 @@ function App() {
   const [cordVisible, setCordVisible] = useState(false)
   const [cordPulled, setCordPulled] = useState(false)
   const fluidEnergy = useFluidEnergy()
+  const { play: playLinkSelect } = useSelectSound({
+    enabled: !isPhone && cordPulled,
+    gain: 0.18,
+  })
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const trackRef = useRef<HTMLElement>(null)
   const textRef = useRef<HTMLDivElement>(null)
@@ -809,11 +807,7 @@ function App() {
             />
 
             <div className="exit-right" ref={exitRightRef}>
-              {(cordVisible || cordPulled) && (
-                <Suspense fallback={null}>
-                  <Bookshelf visible={cordVisible && cordPulled} />
-                </Suspense>
-              )}
+              <Bookshelf visible={cordVisible && cordPulled} />
             </div>
 
             <div
@@ -846,7 +840,7 @@ function App() {
       </div>
 
       {cordPulled && (
-        <Suspense fallback={null}>
+        <>
           <section className="theme-transition-track" ref={themeTrackRef}>
             <div className="theme-stage">
               <div className="theme-rect" ref={themeRectRef} aria-hidden="true" />
@@ -930,6 +924,8 @@ function App() {
                   href="https://x.com/SphinxisGenuine"
                   target="_blank"
                   rel="noopener noreferrer"
+                  onMouseEnter={() => playLinkSelect(0)}
+                  onFocus={() => playLinkSelect(0)}
                 >
                   <div className="final-link-top">
                     <span className="final-link-num" aria-hidden="true">
@@ -953,6 +949,8 @@ function App() {
                   href="https://github.com/SphinxisGenuine/"
                   target="_blank"
                   rel="noopener noreferrer"
+                  onMouseEnter={() => playLinkSelect(1)}
+                  onFocus={() => playLinkSelect(1)}
                 >
                   <div className="final-link-top">
                     <span className="final-link-num" aria-hidden="true">
@@ -976,6 +974,8 @@ function App() {
                   href="/resume.png"
                   target="_blank"
                   rel="noopener noreferrer"
+                  onMouseEnter={() => playLinkSelect(2)}
+                  onFocus={() => playLinkSelect(2)}
                 >
                   <div className="final-link-top">
                     <span className="final-link-num" aria-hidden="true">
@@ -998,7 +998,7 @@ function App() {
               <div className="final-signoff">VISURUTHIKKUMARARAYAN</div>
             </div>
           </section>
-        </Suspense>
+        </>
       )}
 
       <div
