@@ -22,7 +22,12 @@ export function PullCord({ visible, revealed, onPull, scrollVelocityRef }: PullC
     onPullRef.current = onPull
   }, [onPull])
 
+  const audioLoadedRef = useRef(false)
+
   useEffect(() => {
+    if (!visible || audioLoadedRef.current) return
+    audioLoadedRef.current = true
+
     let cancelled = false
     const AudioCtx =
       window.AudioContext ||
@@ -51,11 +56,12 @@ export function PullCord({ visible, revealed, onPull, scrollVelocityRef }: PullC
 
     return () => {
       cancelled = true
+      audioLoadedRef.current = false
       ctx?.close().catch(() => {})
       audioCtxRef.current = null
       pullBufferRef.current = null
     }
-  }, [])
+  }, [visible])
 
   const triggerPull = () => {
     const ctx = audioCtxRef.current

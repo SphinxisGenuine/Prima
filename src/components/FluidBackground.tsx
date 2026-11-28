@@ -1,5 +1,4 @@
 import { useEffect, useRef } from 'react'
-import * as THREE from 'three'
 import { fluidConfig } from '../config/fluidConfig'
 import { publishFluidEnergy } from '../hooks/useFluidEnergy'
 
@@ -168,7 +167,14 @@ export function FluidBackground({ contained = false, onRippleReady }: FluidBackg
     const canvas = canvasRef.current
     if (!canvas) return
 
-    const scene = new THREE.Scene()
+    let disposed = false
+    let cleanupThree: (() => void) | null = null
+
+    const initThree = async () => {
+      const THREE = await import('three')
+      if (disposed) return
+
+      const scene = new THREE.Scene()
     const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1)
     const renderer = new THREE.WebGLRenderer({
       canvas,
@@ -419,20 +425,28 @@ export function FluidBackground({ contained = false, onRippleReady }: FluidBackg
 
     rafId = requestAnimationFrame(animate)
 
+      cleanupThree = () => {
+        cancelAnimationFrame(rafId)
+        observer?.disconnect()
+        window.removeEventListener('resize', applySize)
+        window.removeEventListener('mousemove', onMouseMove)
+        window.removeEventListener('mousedown', onMouseDown)
+        window.removeEventListener('touchstart', onTouchStart)
+        window.removeEventListener('touchmove', onTouchMove)
+        window.removeEventListener('touchend', onTouchEnd)
+        document.removeEventListener('visibilitychange', onVisibility)
+        motionQuery.removeEventListener('change', onMotionChange)
+        geometry.dispose()
+        material.dispose()
+        renderer.dispose()
+      }
+    }
+
+    initThree()
+
     return () => {
-      cancelAnimationFrame(rafId)
-      observer?.disconnect()
-      window.removeEventListener('resize', applySize)
-      window.removeEventListener('mousemove', onMouseMove)
-      window.removeEventListener('mousedown', onMouseDown)
-      window.removeEventListener('touchstart', onTouchStart)
-      window.removeEventListener('touchmove', onTouchMove)
-      window.removeEventListener('touchend', onTouchEnd)
-      document.removeEventListener('visibilitychange', onVisibility)
-      motionQuery.removeEventListener('change', onMotionChange)
-      geometry.dispose()
-      material.dispose()
-      renderer.dispose()
+      disposed = true
+      cleanupThree?.()
     }
   }, [contained])
 

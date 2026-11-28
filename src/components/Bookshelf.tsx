@@ -56,8 +56,12 @@ export function Bookshelf({ visible }: BookshelfProps) {
   const selectBufferRef = useRef<{ buffer: AudioBuffer; offset: number } | null>(null)
   const activeSourcesRef = useRef<Set<AudioBufferSourceNode>>(new Set())
   const dragRef = useRef({ active: false, startX: 0, width: 1, moved: false, pct: 0 })
+  const audioLoadedRef = useRef(false)
 
   useEffect(() => {
+    if (!visible || audioLoadedRef.current) return
+    audioLoadedRef.current = true
+
     const swoosh = new Audio('/swoosh.mp3')
     swoosh.preload = 'auto'
     swoosh.volume = 0.7
@@ -91,6 +95,7 @@ export function Bookshelf({ visible }: BookshelfProps) {
     const activeSources = activeSourcesRef.current
     return () => {
       cancelled = true
+      audioLoadedRef.current = false
       swoosh.pause()
       swooshRef.current = null
       activeSources.forEach((src) => {
@@ -105,7 +110,7 @@ export function Bookshelf({ visible }: BookshelfProps) {
       audioCtxRef.current = null
       selectBufferRef.current = null
     }
-  }, [])
+  }, [visible])
 
   const playSelectSound = (index: number) => {
     const ctx = audioCtxRef.current
@@ -232,6 +237,8 @@ export function Bookshelf({ visible }: BookshelfProps) {
                           src={book.image}
                           alt={book.title}
                           className="book-photo"
+                          loading="lazy"
+                          decoding="async"
                           onError={() =>
                             setBrokenImages((prev) => ({ ...prev, [book.title]: true }))
                           }

@@ -1,18 +1,28 @@
-import { useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import gsap from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
 import Lenis from 'lenis'
 import { PullCord } from './components/PullCord'
-import { Bookshelf } from './components/Bookshelf'
 import { AmbientAudio } from './components/AmbientAudio'
 import { FluidBackground } from './components/FluidBackground'
+import { MobileNotice } from './components/MobileNotice'
 import { useFluidEnergy } from './hooks/useFluidEnergy'
-import { DuckLake } from './components/DuckLake'
-import { WaxSealNote } from './components/WaxSealNote'
 import './App.css'
+
+const Bookshelf = lazy(() =>
+  import('./components/Bookshelf').then((m) => ({ default: m.Bookshelf })),
+)
+const DuckLake = lazy(() =>
+  import('./components/DuckLake').then((m) => ({ default: m.DuckLake })),
+)
+const WaxSealNote = lazy(() =>
+  import('./components/WaxSealNote').then((m) => ({ default: m.WaxSealNote })),
+)
 
 // ========= SETTINGS =========
 const LOOKAHEAD = 14 // frames pre-decoded around the current one
+const BOOT_FRAMES_DESKTOP = 24 // critical initial frames before revealing stage
+const BOOT_FRAMES_MOBILE = 14
 // ============================
 
 interface FramesMeta {
@@ -21,7 +31,17 @@ interface FramesMeta {
   pad: number
 }
 
+function checkIsPhone(): boolean {
+  if (typeof window === 'undefined') return false
+  const narrow = window.innerWidth < 768
+  const phoneUa = /Android|webOS|iPhone|iPod|BlackBerry|IEMobile|Opera Mini/i.test(
+    navigator.userAgent,
+  )
+  return narrow || (phoneUa && window.innerWidth < 1024)
+}
+
 function App() {
+  const [isPhone, setIsPhone] = useState(checkIsPhone)
   const [loaderDone, setLoaderDone] = useState(false)
   const [copied, setCopied] = useState(false)
   const [copiedFromNote, setCopiedFromNote] = useState(false)
@@ -65,6 +85,22 @@ function App() {
   }, [cordPulled])
 
   useEffect(() => {
+    const onResize = () => {
+      const next = checkIsPhone()
+      setIsPhone(next)
+      if (next) {
+        setLoaderDone(false)
+        cordShownRef.current = false
+        setCordVisible(false)
+        setCordPulled(false)
+      }
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
+
+  useEffect(() => {
+    if (isPhone) return
     const canvas = canvasRef.current
     const track = trackRef.current
     const textEl = textRef.current
@@ -79,11 +115,18 @@ function App() {
     let cancelled = false
     const state = { frame: 0, lightAlpha: 0, bgAlpha: 0 }
     let meta: FramesMeta
-    const frames: HTMLImageElement[] = []
+    let frameIdx: number[] = []
+    const frames: (HTMLImageElement | undefined)[] = []
+    const frameStarted: boolean[] = []
+    const frameReady: boolean[] = []
     let lightImg: HTMLImageElement | undefined
     let bgColorImg: HTMLImageElement | undefined
     let lastDrawn = ''
     let frameCount = 0
+    let currentCenter = 0
+    let bgCursor = 0
+    let bgStarted = false
+    const urgentQueue: number[] = []
 
     // ----- smooth scrolling: Lenis is the ONLY smoother (no extra scrub lag on top) -----
     const lenis = new Lenis({ lerp: 0.085, smoothWheel: true, wheelMultiplier: 0.78 })
@@ -103,13 +146,51 @@ function App() {
     gsap.ticker.add(onTick)
     gsap.ticker.lagSmoothing(0)
 
-    // ----- keep nearby frames decoded so the browser never stalls mid-scroll -----
+    function loadFrame(n: number, onDone?: () => void) {
+      if (cancelled || n < 0 || n >= frameCount || frameStarted[n]) {
+        onDone?.()
+        return
+      }
+      frameStarted[n] = true
+      const img = new Image()
+      img.decoding = 'async'
+      img.onload = () => {
+        if (cancelled) return
+        frameReady[n] = true
+        if (Math.abs(n - currentCenter) <= 2) {
+          lastDrawn = ''
+          render()
+        }
+        onDone?.()
+      }
+      img.onerror = () => {
+        if (!cancelled) onDone?.()
+      }
+      img.src = `/frames/f_${String(frameIdx[n]).padStart(meta.pad, '0')}.${meta.ext}`
+      frames[n] = img
+    }
+
+    function findReadyFrame(target: number): number {
+      if (frameReady[target]) return target
+      for (let d = 1; d < frameCount; d++) {
+        if (target - d >= 0 && frameReady[target - d]) return target - d
+        if (target + d < frameCount && frameReady[target + d]) return target + d
+      }
+      return -1
+    }
+
+    // ----- keep nearby frames loaded & decoded so the browser never stalls mid-scroll -----
     const warmed = new Set<number>()
     function warm(center: number) {
       for (let i = center - 2; i <= center + LOOKAHEAD; i++) {
-        if (i < 0 || i >= frameCount || warmed.has(i)) continue
-        warmed.add(i)
-        frames[i].decode().catch(() => {})
+        if (i < 0 || i >= frameCount) continue
+        if (!frameStarted[i] && bgStarted) {
+          urgentQueue.push(i)
+        }
+        if (frameReady[i] && !warmed.has(i)) {
+          warmed.add(i)
+          frames[i]?.decode().catch(() => {})
+        }
       }
       if (warmed.size > 80) {
         // forget far-away frames so memory stays low
@@ -145,9 +226,12 @@ function App() {
         const a = Math.floor(f)
         const b = Math.min(a + 1, frameCount - 1)
         const t = f - a
+        currentCenter = a
+        const readyA = findReadyFrame(a)
+        const readyB = frameReady[b] ? b : -1
         ctx.globalAlpha = 1
-        drawImg(frames[a], 1)
-        if (t > 0.02 && b !== a) drawImg(frames[b], t)
+        if (readyA >= 0) drawImg(frames[readyA], 1)
+        if (readyA === a && readyB === b && t > 0.02 && b !== a) drawImg(frames[b], t)
         if (lightAlpha > 0.005) drawImg(lightImg, lightAlpha, true)
         warm(a)
       }
@@ -176,55 +260,97 @@ function App() {
       render()
     }
 
-    // ----- preload (compressed bytes only; decoding is handled by warm()) -----
-    function preload() {
+    function loadOverlay(src: string, assign: (img: HTMLImageElement) => void, onDone?: () => void) {
+      const img = new Image()
+      img.decoding = 'async'
+      img.onload = () => {
+        img.decode().catch(() => {})
+        if (src === '/light-image.png' && state.lightAlpha > 0.005) {
+          lastDrawn = ''
+          render()
+        }
+        onDone?.()
+      }
+      img.onerror = () => onDone?.()
+      img.src = src
+      assign(img)
+    }
+
+    // ----- Phase 1: fast critical boot (first ~24 frames + bgcolor.png) -----
+    function preloadBoot() {
       const mobile = window.innerWidth < 800
       const step = mobile ? 2 : 1 // phones use every 2nd frame (still ~30 fps worth)
-      const idx: number[] = []
-      for (let i = 1; i <= meta.count; i += step) idx.push(i)
-      frameCount = idx.length
-      const totalAssets = frameCount + 2
+      frameIdx = []
+      for (let i = 1; i <= meta.count; i += step) frameIdx.push(i)
+      frameCount = frameIdx.length
+      frames.length = frameCount
+      frameStarted.length = frameCount
+      frameStarted.fill(false)
+      frameReady.length = frameCount
+      frameReady.fill(false)
+
+      const bootCount = Math.min(frameCount, mobile ? BOOT_FRAMES_MOBILE : BOOT_FRAMES_DESKTOP)
+      const totalAssets = bootCount + 1
+      bgCursor = bootCount
 
       return new Promise<void>((resolve) => {
         let loaded = 0
         let next = 0
+        const finish = () => {
+          const hero = frames[0]
+          if (hero) {
+            hero.decode().catch(() => {}).finally(() => {
+              if (!cancelled) resolve()
+            })
+          } else {
+            resolve()
+          }
+        }
         const done = () => {
           if (cancelled) return
           loaded++
           const p = Math.round((loaded / totalAssets) * 100)
           if (pctRef.current) pctRef.current.textContent = p + '%'
           if (barRef.current) barRef.current.style.width = p + '%'
-          if (loaded === totalAssets) resolve()
+          if (loaded === totalAssets) finish()
           else pump()
         }
-        function loadOverlay(src: string, assign: (img: HTMLImageElement) => void) {
-          const img = new Image()
-          img.decoding = 'async'
-          img.onload = () => {
-            img.decode().catch(() => {})
-            done()
-          }
-          img.onerror = done
-          img.src = src
-          assign(img)
-        }
         function pump() {
-          if (cancelled || next >= frameCount) return
+          if (cancelled || next >= bootCount) return
           const n = next++
-          const img = new Image()
-          img.decoding = 'async'
-          img.onload = img.onerror = done
-          img.src = `/frames/f_${String(idx[n]).padStart(meta.pad, '0')}.${meta.ext}`
-          frames[n] = img
+          loadFrame(n, done)
         }
-        loadOverlay('/light-image.png', (img) => {
-          lightImg = img
-        })
         loadOverlay('/bgcolor.png', (img) => {
           bgColorImg = img
-        })
-        for (let k = 0; k < 8; k++) pump() // 8 downloads at a time
+        }, done)
+        for (let k = 0; k < 8; k++) pump()
       })
+    }
+
+    // ----- Phase 2: stream remaining frames + heavy light-image.png in background -----
+    function startBackgroundPreload() {
+      bgStarted = true
+      loadOverlay('/light-image.png', (img) => {
+        lightImg = img
+      })
+      const pumpBg = () => {
+        if (cancelled) return
+        while (urgentQueue.length > 0) {
+          const u = urgentQueue.shift()!
+          if (!frameStarted[u]) {
+            loadFrame(u, pumpBg)
+            return
+          }
+        }
+        while (bgCursor < frameCount && frameStarted[bgCursor]) {
+          bgCursor++
+        }
+        if (bgCursor < frameCount) {
+          const n = bgCursor++
+          loadFrame(n, pumpBg)
+        }
+      }
+      for (let k = 0; k < 10; k++) pumpBg()
     }
 
     let gsapCtx: gsap.Context | null = null
@@ -262,6 +388,7 @@ function App() {
       })
 
       setLoaderDone(true)
+      startBackgroundPreload()
     }
 
     fetch('/frames.json')
@@ -272,7 +399,7 @@ function App() {
       .then((m: FramesMeta) => {
         if (cancelled) return
         meta = m
-        return preload()
+        return preloadBoot()
       })
       .then(() => {
         if (!cancelled) init()
@@ -308,7 +435,7 @@ function App() {
       lenis.destroy()
       lenisRef.current = null
     }
-  }, [])
+  }, [isPhone])
 
   // Post-pull scroll timeline: only active after the user pulls the cord
   useEffect(() => {
@@ -584,9 +711,13 @@ function App() {
     }
   }, [cordVisible, cordPulled])
 
+  if (isPhone) {
+    return <MobileNotice />
+  }
+
   return (
     <>
-      <FluidBackground />
+      {loaderDone && <FluidBackground />}
       <div
         ref={threadRef}
         className={`scroll-thread${cordVisible && !cordPulled ? ' gated' : ''}`}
@@ -678,7 +809,11 @@ function App() {
             />
 
             <div className="exit-right" ref={exitRightRef}>
-              <Bookshelf visible={cordVisible && cordPulled} />
+              {(cordVisible || cordPulled) && (
+                <Suspense fallback={null}>
+                  <Bookshelf visible={cordVisible && cordPulled} />
+                </Suspense>
+              )}
             </div>
 
             <div
@@ -711,7 +846,7 @@ function App() {
       </div>
 
       {cordPulled && (
-        <>
+        <Suspense fallback={null}>
           <section className="theme-transition-track" ref={themeTrackRef}>
             <div className="theme-stage">
               <div className="theme-rect" ref={themeRectRef} aria-hidden="true" />
@@ -863,7 +998,7 @@ function App() {
               <div className="final-signoff">VISURUTHIKKUMARARAYAN</div>
             </div>
           </section>
-        </>
+        </Suspense>
       )}
 
       <div
