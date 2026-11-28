@@ -10,7 +10,7 @@
 
 /* ---------- scroll track: the taller it is, the slower the animation ---------- */
 .experience-wrap { position:relative; }
-.track { position:relative; height:1000vh; }
+.track { position:relative; height:1000vh; margin-top:-100vh; margin-top:-100svh; pointer-events:none; }
 .post-pull-spacer { height:260vh; pointer-events:none; }
 .stage { position:sticky; top:0; height:100vh; height:100svh; overflow:hidden; }
 canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
@@ -40,10 +40,38 @@ canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
 @keyframes hintFloat { 0%,100%{transform:translate(-50%, 0)} 50%{transform:translate(-50%, 7px)} }
 @keyframes drip { 0%{transform:scaleY(0);opacity:0} 20%{opacity:1} 65%{transform:scaleY(1);opacity:1} 100%{transform:scaleY(1);opacity:0} }
 
-/* ---------- normal page after the animation ---------- */
-.after { min-height:100vh; padding:12vh 8%; background:var(--maroon); }
-.after h2 { font-weight:400; font-size:clamp(2rem,4vw,3.2rem); margin:0 0 1rem; }
-.after p { max-width:640px; line-height:1.8; }
+/* ---------- theme transition: small rectangle -> vertical pillar -> full #FFF8E7 theme ---------- */
+.theme-transition-track { position:relative; height:240vh; background:#500617; }
+.theme-stage { position:sticky; top:0; height:100vh; height:100svh; overflow:hidden;
+               display:flex; align-items:center; justify-content:center; }
+.theme-rect { position:absolute; left:50%; top:50%; width:16px; height:26px;
+              transform:translate(-50%, -50%); background:#FFF8E7; border-radius:2px;
+              opacity:0; will-change:width, height, opacity, border-radius; }
+
+.design-fluid-frame { position:absolute; left:7%; top:50%; z-index:2;
+                     width:min(38%, 480px); height:min(62vh, 520px);
+                     border-radius:6px; overflow:hidden;
+                     border:1px solid rgba(156,107,39,.35);
+                     box-shadow:0 24px 56px rgba(59,6,20,.18);
+                     opacity:0; transform:translateY(calc(-50% + 24px)); will-change:transform, opacity; }
+.duck-lake-overlay { position:absolute; inset:0; z-index:1; cursor:pointer; outline:none; }
+.duck-lake-canvas { position:absolute; inset:0; width:100%; height:100%; display:block; pointer-events:none; }
+.duck-lake-hint { position:absolute; left:50%; bottom:14px; transform:translateX(-50%);
+                  font-size:.58rem; letter-spacing:.28em; color:rgba(241,228,200,.72);
+                  pointer-events:none; user-select:none; transition:opacity .3s ease; }
+.duck-lake-hint.subtle { left:auto; right:14px; transform:none; opacity:.55; }
+
+.design-page { position:absolute; right:7%; top:50%; z-index:2; width:min(42%, 560px); color:#3b0614;
+               opacity:0; transform:translateY(calc(-50% + 24px)); will-change:transform, opacity; }
+.design-page small { display:block; letter-spacing:.35em; color:#9c6b27; font-size:.78rem; font-weight:600; margin-bottom:1.1rem; }
+.design-page h2 { font-family:"Great Vibes", "Brush Script MT", cursive; font-size:clamp(2.8rem,4.6vw,4.4rem);
+                  line-height:1.12; margin:0 0 1.6rem; font-weight:400; color:#3b0614; }
+.design-page p { font-size:clamp(1.05rem,1.28vw,1.22rem); line-height:1.85; margin:0 0 1.3rem; color:#4f1020; }
+
+/* ---------- normal page after the animation (continues in #FFF8E7 theme) ---------- */
+.after { min-height:60vh; padding:10vh 8% 14vh; background:#FFF8E7; color:#3b0614; }
+.after h2 { font-weight:400; font-size:clamp(2rem,4vw,3.2rem); margin:0 0 1rem; color:#3b0614; }
+.after p { max-width:640px; line-height:1.8; color:#4f1020; }
 
 /* ---------- hanging lamp pull cord & revealed reading section ---------- */
 .lamp-glow { position:absolute; inset:0; pointer-events:none; opacity:0; transition:opacity 1s ease;
@@ -142,6 +170,10 @@ canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
 .stage-end-layer > * { pointer-events:auto; }
 .stage-end-layer > .lamp-glow,
 .stage-end-layer > .curvy-arrow-wrap { pointer-events:none; }
+.exit-left,
+.exit-right { position:absolute; inset:0; pointer-events:none; will-change:transform, opacity; }
+.exit-left > *,
+.exit-right > * { pointer-events:auto; }
 
 .curvy-arrow-wrap { position:absolute; inset:0; z-index:18; pointer-events:none; visibility:hidden; }
 .curvy-arrow-wrap.show { visibility:visible; }
@@ -159,6 +191,8 @@ canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
   .revealed-panel { left:6%; right:20%; width:auto; top:32%; }
   .revealed-panel h2 { font-size:2.2rem; }
   .bookshelf-wrap { right:6%; bottom:4%; width:260px; }
+  .design-fluid-frame { left:6%; right:6%; top:24%; width:auto; height:28vh; }
+  .design-page { right:6%; left:6%; top:66%; width:auto; }
 }
 @media (prefers-reduced-motion:reduce){ .hint,.hint::after{animation:none} .copy-toast{transition:none} }
 
@@ -174,3 +208,14 @@ canvas { position:absolute; inset:0; width:100%; height:100%; display:block; }
 .copy-toast.show { opacity:1; transform:translateY(0) scale(1); }
 .copy-toast span { display:inline-block; width:6px; height:6px; border-radius:50%;
                    background:var(--gold); box-shadow:0 0 8px var(--gold); }
+
+/* ---------- corner ambient speaker toggle ---------- */
+.audio-toggle { position:fixed; bottom:24px; left:24px; z-index:45;
+                width:38px; height:38px; padding:0; border-radius:50%;
+                display:flex; align-items:center; justify-content:center;
+                background:rgba(24,9,11,.55); backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px);
+                border:1px solid rgba(217,169,91,.38); color:#FFF8E7;
+                cursor:pointer; opacity:.82;
+                transition:opacity .25s ease, border-color .25s ease, background .25s ease, transform .25s ease; }
+.audio-toggle:hover { opacity:1; border-color:var(--gold); transform:scale(1.05); }
+.audio-toggle.on { border-color:var(--gold); color:var(--gold); box-shadow:0 0 14px rgba(217,169,91,.22); }
