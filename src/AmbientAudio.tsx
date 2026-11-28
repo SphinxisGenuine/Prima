@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
+import { useFluidEnergy } from './components/useFluidEnergy'
 
 const TRACK_SRC = '/gustavo-santaolalla-endless-flight-babel-soundtrack-ylnuun.mp3'
-const TARGET_VOLUME = 0.15 // 15% (10–20% range)
+const TARGET_VOLUME = 0.015 // Whisper-soft ambient background texture
 const FADE_IN_MS = 2500 // 2.5s initial fade-in
 const FADE_OUT_MS = 600
 const CROSSFADE_SEC = 4 // 4s overlap at the loop point
 
 export function AmbientAudio() {
   const [enabled, setEnabled] = useState(false)
+  const fluidEnergy = useFluidEnergy()
   const enabledRef = useRef(false)
   const decksRef = useRef<[HTMLAudioElement, HTMLAudioElement] | null>(null)
   const activeIdxRef = useRef<0 | 1>(0)
@@ -148,11 +150,17 @@ export function AmbientAudio() {
     startLoop?.()
   }
 
+  const ringAlpha = (enabled ? 0.22 : 0.08) + fluidEnergy * 0.28
+  const ringSpread = 12 + fluidEnergy * 16
+
   return (
     <button
       type="button"
       className={`audio-toggle${enabled ? ' on' : ''}`}
       onClick={toggleAudio}
+      style={{
+        boxShadow: `0 0 ${ringSpread.toFixed(1)}px rgba(217, 169, 91, ${ringAlpha.toFixed(3)}), inset 0 1px 0 rgba(255, 248, 231, 0.08)`,
+      }}
       aria-label={enabled ? 'Mute ambient music' : 'Play ambient music'}
       title={enabled ? 'Mute music' : 'Play music'}
     >

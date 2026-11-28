@@ -4,13 +4,14 @@ interface PullCordProps {
   visible: boolean
   revealed: boolean
   onPull: () => void
+  scrollVelocityRef?: React.MutableRefObject<number>
 }
 
 const REST_LENGTH = 160
 const ANCHOR_X = 80
 const PULL_THRESHOLD = 44
 
-export function PullCord({ visible, revealed, onPull }: PullCordProps) {
+export function PullCord({ visible, revealed, onPull, scrollVelocityRef }: PullCordProps) {
   const pathRef = useRef<SVGPathElement>(null)
   const knobRef = useRef<SVGGElement>(null)
   const labelRef = useRef<SVGTextElement>(null)
@@ -120,9 +121,14 @@ export function PullCord({ visible, revealed, onPull }: PullCordProps) {
       const p = physRef.current
 
       if (!p.dragging) {
-        // Gentle ambient micro-sway + spring-damper restoration
+        // Gentle ambient micro-sway + scroll-velocity draft + spring-damper restoration
         const breeze = Math.sin(now * 0.0017) * 0.035 + Math.cos(now * 0.0011) * 0.015
-        const ax = -0.075 * p.dx + breeze
+        let scrollDraft = 0
+        if (scrollVelocityRef && Math.abs(scrollVelocityRef.current) > 0.05) {
+          scrollDraft = Math.max(-0.9, Math.min(0.9, -scrollVelocityRef.current * 0.015))
+          scrollVelocityRef.current *= Math.pow(0.88, dt)
+        }
+        const ax = -0.075 * p.dx + breeze + scrollDraft
         const ay = -0.14 * p.dy
         p.vx = (p.vx + ax * dt) * Math.pow(0.925, dt)
         p.vy = (p.vy + ay * dt) * Math.pow(0.89, dt)
@@ -140,7 +146,7 @@ export function PullCord({ visible, revealed, onPull }: PullCordProps) {
       const ctrlY = tipY * 0.52
 
       if (pathRef.current) {
-        pathRef.current.setAttribute('d', `M ${ANCHOR_X} 0 Q ${ctrlX.toFixed(2)} ${ctrlY.toFixed(2)} ${tipX.toFixed(2)} ${tipY.toFixed(2)}`)
+        pathRef.current.setAttribute('d', `M ${ANCHOR_X} 5 Q ${ctrlX.toFixed(2)} ${ctrlY.toFixed(2)} ${tipX.toFixed(2)} ${tipY.toFixed(2)}`)
       }
       if (knobRef.current) {
         const tilt = Math.max(-22, Math.min(22, -p.dx * 0.35 + p.vx * 0.9))
@@ -159,7 +165,7 @@ export function PullCord({ visible, revealed, onPull }: PullCordProps) {
 
     rafId = requestAnimationFrame(step)
     return () => cancelAnimationFrame(rafId)
-  }, [visible])
+  }, [visible, scrollVelocityRef])
 
   const handlePointerDown = (e: React.PointerEvent<SVGGElement>) => {
     if (!visible) return
@@ -250,10 +256,22 @@ export function PullCord({ visible, revealed, onPull }: PullCordProps) {
           </radialGradient>
         </defs>
 
+        {/* Minimal brushed-brass ceiling rose / lamp canopy */}
+        <g aria-hidden="true">
+          <ellipse cx={ANCHOR_X} cy="2" rx="22" ry="5" fill="rgba(0,0,0,0.45)" />
+          <path
+            d={`M ${ANCHOR_X - 18} 0 Q ${ANCHOR_X} 10 ${ANCHOR_X + 18} 0 Z`}
+            fill="url(#beadGrad)"
+            stroke="rgba(255,248,231,0.28)"
+            strokeWidth="0.6"
+          />
+          <rect x={ANCHOR_X - 4} y="3" width="8" height="4" rx="1.5" fill="#c9923e" />
+        </g>
+
         {/* Braided hanging thread */}
         <path
           ref={pathRef}
-          d={`M ${ANCHOR_X} 0 Q ${ANCHOR_X} ${REST_LENGTH * 0.5} ${ANCHOR_X} ${REST_LENGTH}`}
+          d={`M ${ANCHOR_X} 5 Q ${ANCHOR_X} ${REST_LENGTH * 0.5} ${ANCHOR_X} ${REST_LENGTH}`}
           fill="none"
           stroke="url(#cordGrad)"
           strokeWidth="2.2"

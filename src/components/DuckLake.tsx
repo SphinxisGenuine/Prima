@@ -1,8 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 
-const MAX_DUCKS = 5
+const MAX_DUCKS = 8
 // In public/duck.png, the duck faces down-left (~136 deg = 2.37 rad from +X)
 const DUCK_IMG_HEADING = (136 * Math.PI) / 180
+
+const DUCK_THOUGHTS = [
+  'If I dive, am I a submarine?',
+  'Bread. Bread. Bread. Bread.',
+  "Do fish know they're wet?",
+  "I'm not floating, I'm choosing not to sink.",
+  'Quack. No, I meant it that time.',
+  'That cloud looks like bread.',
+  "Plot twist: I'm the one watching you.",
+  'Big puddle or small lake?',
+  'Forgot why I swam over here.',
+]
 
 interface DuckEntity {
   x: number
@@ -13,20 +25,33 @@ interface DuckEntity {
   seed: number
   bornAt: number
   rippleTimer: number
+  wakeSide: 1 | -1
 }
 
 interface DuckLakeProps {
   onEmitRipple?: (u: number, v: number, strength?: number) => void
+  scrollVelocityRef?: React.MutableRefObject<number>
 }
 
-export function DuckLake({ onEmitRipple }: DuckLakeProps) {
+export function DuckLake({ onEmitRipple, scrollVelocityRef }: DuckLakeProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const ducksRef = useRef<DuckEntity[]>([])
   const duckImgRef = useRef<HTMLImageElement | null>(null)
   const audioCtxRef = useRef<AudioContext | null>(null)
   const quackBufRef = useRef<{ buffer: AudioBuffer; offset: number } | null>(null)
   const emitRippleRef = useRef(onEmitRipple)
+  const thoughtTimerRef = useRef<number | null>(null)
+  const lastThoughtIdxRef = useRef(-1)
+  const activeDuckRef = useRef<DuckEntity | null>(null)
+  const thoughtElRef = useRef<HTMLDivElement>(null)
+  const pointerRef = useRef<{ x: number; y: number; active: boolean }>({
+    x: 0,
+    y: 0,
+    active: false,
+  })
+  const pendingRippleRef = useRef<{ x: number; y: number } | null>(null)
   const [count, setCount] = useState(0)
+  const [thought, setThought] = useState<{ text: string; visible: boolean } | null>(null)
 
   useEffect(() => {
     emitRippleRef.current = onEmitRipple
@@ -103,40 +128,92 @@ export function DuckLake({ onEmitRipple }: DuckLakeProps) {
       const ducks = ducksRef.current
       const duckImg = duckImgRef.current
       const imgReady = Boolean(duckImg && duckImg.complete && duckImg.naturalWidth > 0)
+      const ptr = pointerRef.current
+      const pendingRipple = pendingRippleRef.current
+      if (pendingRipple) pendingRippleRef.current = null
+      const scrollVel = scrollVelocityRef ? scrollVelocityRef.current : 0
+      const absScroll = Math.abs(scrollVel)
+      const rippleInterval = Math.max(0.16, 0.36 - Math.min(0.2, absScroll * 0.015))
 
       for (let i = 0; i < ducks.length; i++) {
         const d = ducks[i]
         const age = (now - d.bornAt) / 1000
 
-        // Smooth random wandering + gentle edge steering
+        if (pendingRipple && Math.hypot(pendingRipple.x - d.x, pendingRipple.y - d.y) < 160) {
+          d.angle =
+            Math.atan2(pendingRipple.y - d.y, pendingRipple.x - d.x) +
+            (Math.random() - 0.5) * 0.4
+        }
+
+        // Scroll-synced water tilt: nudge duck headings gently with scroll momentum
+        if (absScroll > 0.05) {
+          const tiltNudge = Math.max(-1.4, Math.min(1.4, scrollVel * 0.03))
+          d.angle += tiltNudge * dt
+        }
+
+        // Smooth random wandering
         const wander =
           Math.sin(age * 1.15 + d.seed) * 0.9 + Math.cos(age * 0.55 + d.seed * 2.1) * 0.55
         d.angle += wander * dt
 
-        const margin = 44
-        let steerX = Math.cos(d.angle)
-        let steerY = Math.sin(d.angle)
-        if (d.x < margin) steerX += (margin - d.x) * 0.06
-        if (d.x > w - margin) steerX -= (d.x - (w - margin)) * 0.06
-        if (d.y < margin) steerY += (margin - d.y) * 0.06
-        if (d.y > h - margin) steerY -= (d.y - (h - margin)) * 0.06
+        // Subtly bank away when pointer glides nearby
+        if (ptr.active) {
+          const dxPtr = d.x - ptr.x
+          const dyPtr = d.y - ptr.y
+          const distPtr = Math.hypot(dxPtr, dyPtr)
+          if (distPtr > 1 && distPtr < 110) {
+            const awayAngle = Math.atan2(dyPtr, dxPtr)
+            let diff = awayAngle - d.angle
+            while (diff > Math.PI) diff -= Math.PI * 2
+            while (diff < -Math.PI) diff += Math.PI * 2
+            const strength = (1 - distPtr / 110) * 3.4
+            d.angle += diff * Math.min(1, strength * dt)
+          }
+        }
 
-        const targetAngle = Math.atan2(steerY, steerX)
-        let diff = targetAngle - d.angle
-        while (diff > Math.PI) diff -= Math.PI * 2
-        while (diff < -Math.PI) diff += Math.PI * 2
-        d.angle += diff * Math.min(1, 3.2 * dt)
+        let vx = Math.cos(d.angle) * d.speed
+        let vy = Math.sin(d.angle) * d.speed
+        let nextX = d.x + vx * dt
+        let nextY = d.y + vy * dt
 
-        d.x = Math.max(22, Math.min(w - 22, d.x + Math.cos(d.angle) * d.speed * dt))
-        d.y = Math.max(22, Math.min(h - 22, d.y + Math.sin(d.angle) * d.speed * dt))
+        // Keep ducks strictly inside the lake box and bounce off walls cleanly
+        const pad = d.size * 0.46
+        if (nextX < pad) {
+          nextX = pad
+          vx = Math.abs(vx)
+          d.angle = Math.atan2(vy, vx) + (Math.random() - 0.5) * 0.35
+        } else if (nextX > w - pad) {
+          nextX = w - pad
+          vx = -Math.abs(vx)
+          d.angle = Math.atan2(vy, vx) + (Math.random() - 0.5) * 0.35
+        }
+        if (nextY < pad) {
+          nextY = pad
+          vy = Math.abs(vy)
+          d.angle = Math.atan2(vy, vx) + (Math.random() - 0.5) * 0.35
+        } else if (nextY > h - pad) {
+          nextY = h - pad
+          vy = -Math.abs(vy)
+          d.angle = Math.atan2(vy, vx) + (Math.random() - 0.5) * 0.35
+        }
 
-        // Emit subtle real WebGL fluid ripples as the duck swims
+        d.x = nextX
+        d.y = nextY
+
+        // V-shaped alternating left/right micro-ripples behind the duck
         d.rippleTimer += dt
-        if (d.rippleTimer >= 0.72) {
+        if (d.rippleTimer >= rippleInterval) {
           d.rippleTimer = 0
-          const tailX = d.x - Math.cos(d.angle) * (d.size * 0.25)
-          const tailY = d.y - Math.sin(d.angle) * (d.size * 0.25)
-          emitRippleRef.current?.(tailX / w, 1 - tailY / h, 0.28)
+          const cosA = Math.cos(d.angle)
+          const sinA = Math.sin(d.angle)
+          const tailX = d.x - cosA * (d.size * 0.28)
+          const tailY = d.y - sinA * (d.size * 0.28)
+          const perpX = -sinA
+          const perpY = cosA
+          const wakeX = tailX + perpX * d.wakeSide * (d.size * 0.18)
+          const wakeY = tailY + perpY * d.wakeSide * (d.size * 0.18)
+          d.wakeSide = d.wakeSide === 1 ? -1 : 1
+          emitRippleRef.current?.(wakeX / w, 1 - wakeY / h, 0.18)
         }
 
         // Draw duck with soft water shadow & gentle paddle sway
@@ -170,6 +247,16 @@ export function DuckLake({ onEmitRipple }: DuckLakeProps) {
         }
         ctx.restore()
       }
+
+      // Keep the thought bubble following the active duck at 60fps
+      const activeDuck = activeDuckRef.current
+      const thoughtEl = thoughtElRef.current
+      if (activeDuck && thoughtEl) {
+        const xPct = Math.max(20, Math.min(80, (activeDuck.x / w) * 100))
+        const yPct = Math.max(18, Math.min(84, ((activeDuck.y - 32) / h) * 100))
+        thoughtEl.style.left = `${xPct.toFixed(2)}%`
+        thoughtEl.style.top = `${yPct.toFixed(2)}%`
+      }
     }
 
     rafId = requestAnimationFrame(tick)
@@ -177,11 +264,12 @@ export function DuckLake({ onEmitRipple }: DuckLakeProps) {
       cancelled = true
       cancelAnimationFrame(rafId)
       window.removeEventListener('resize', resize)
+      if (thoughtTimerRef.current !== null) window.clearTimeout(thoughtTimerRef.current)
       audioCtx?.close().catch(() => {})
       audioCtxRef.current = null
       quackBufRef.current = null
     }
-  }, [])
+  }, [scrollVelocityRef])
 
   const playQuack = () => {
     const ctx = audioCtxRef.current
@@ -190,20 +278,40 @@ export function DuckLake({ onEmitRipple }: DuckLakeProps) {
     if (ctx.state === 'suspended') {
       ctx.resume().catch(() => {})
     }
+    const now = ctx.currentTime
     const source = ctx.createBufferSource()
     const filter = ctx.createBiquadFilter()
     const gain = ctx.createGain()
 
     source.buffer = decoded.buffer
-    source.playbackRate.value = 0.95 + Math.random() * 0.12
+    source.playbackRate.value = 0.94 + Math.random() * 0.1
     filter.type = 'lowpass'
-    filter.frequency.value = 2600
-    gain.gain.value = 0.16
+    filter.frequency.value = 1350
+    filter.Q.value = 0.6
+
+    gain.gain.setValueAtTime(0.001, now)
+    gain.gain.linearRampToValueAtTime(0.055, now + 0.012)
 
     source.connect(filter)
     filter.connect(gain)
     gain.connect(ctx.destination)
     source.start(0, decoded.offset)
+  }
+
+  const showRandomThought = (duck: DuckEntity) => {
+    let idx = Math.floor(Math.random() * DUCK_THOUGHTS.length)
+    if (idx === lastThoughtIdxRef.current) {
+      idx = (idx + 1) % DUCK_THOUGHTS.length
+    }
+    lastThoughtIdxRef.current = idx
+    activeDuckRef.current = duck
+
+    setThought({ text: DUCK_THOUGHTS[idx], visible: true })
+
+    if (thoughtTimerRef.current !== null) window.clearTimeout(thoughtTimerRef.current)
+    thoughtTimerRef.current = window.setTimeout(() => {
+      setThought((prev) => (prev ? { ...prev, visible: false } : null))
+    }, 4500)
   }
 
   const handleLakeClick = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -213,26 +321,33 @@ export function DuckLake({ onEmitRipple }: DuckLakeProps) {
     const w = rect.width || 1
     const h = rect.height || 1
 
-    // If user clicked directly on an existing duck, quack + nudge it forward
+    // If user clicked directly on an existing duck, quack + show a thought + nudge it forward
     const hitDuck = ducksRef.current.find((d) => Math.hypot(x - d.x, y - d.y) <= d.size * 0.48)
     if (hitDuck) {
       playQuack()
-      hitDuck.angle += (Math.random() - 0.5) * 0.9
+      showRandomThought(hitDuck)
+      pendingRippleRef.current = { x: hitDuck.x, y: hitDuck.y }
       emitRippleRef.current?.(hitDuck.x / w, 1 - hitDuck.y / h, 0.55)
       return
     }
 
-    // Otherwise spawn a new duck (up to 5 max)
+    // Nudge nearby ducks curiously toward the click ripple on next frame
+    pendingRippleRef.current = { x, y }
+
+    // Otherwise spawn a new duck inside the bounds (up to 8 max)
     if (ducksRef.current.length >= MAX_DUCKS) return
+    const size = 50 + Math.random() * 10
+    const pad = size * 0.46
     ducksRef.current.push({
-      x,
-      y,
+      x: Math.max(pad, Math.min(w - pad, x)),
+      y: Math.max(pad, Math.min(h - pad, y)),
       angle: Math.random() * Math.PI * 2,
       speed: 34 + Math.random() * 18,
-      size: 52 + Math.random() * 10,
+      size,
       seed: Math.random() * 100,
       bornAt: performance.now(),
-      rippleTimer: 0.4,
+      rippleTimer: 0.2,
+      wakeSide: 1,
     })
     playQuack()
     setCount(ducksRef.current.length)
@@ -242,6 +357,17 @@ export function DuckLake({ onEmitRipple }: DuckLakeProps) {
     <div
       className="duck-lake-overlay"
       onClick={handleLakeClick}
+      onMouseMove={(e) => {
+        const rect = e.currentTarget.getBoundingClientRect()
+        pointerRef.current = {
+          x: e.clientX - rect.left,
+          y: e.clientY - rect.top,
+          active: true,
+        }
+      }}
+      onMouseLeave={() => {
+        pointerRef.current.active = false
+      }}
       role="button"
       tabIndex={0}
       aria-label={`Click to spawn or quack a duck in the lake (${count} of ${MAX_DUCKS})`}
@@ -256,10 +382,11 @@ export function DuckLake({ onEmitRipple }: DuckLakeProps) {
             y: h * (0.25 + Math.random() * 0.5),
             angle: Math.random() * Math.PI * 2,
             speed: 34 + Math.random() * 18,
-            size: 52 + Math.random() * 10,
+            size: 50 + Math.random() * 10,
             seed: Math.random() * 100,
             bornAt: performance.now(),
-            rippleTimer: 0.4,
+            rippleTimer: 0.2,
+            wakeSide: 1,
           })
           playQuack()
           setCount(ducksRef.current.length)
@@ -267,6 +394,16 @@ export function DuckLake({ onEmitRipple }: DuckLakeProps) {
       }}
     >
       <canvas ref={canvasRef} className="duck-lake-canvas" />
+      {thought && (
+        <div
+          ref={thoughtElRef}
+          className={`duck-thought${thought.visible ? ' show' : ''}`}
+          role="status"
+          aria-live="polite"
+        >
+          {thought.text}
+        </div>
+      )}
       <span className={`duck-lake-hint${count > 0 ? ' subtle' : ''}`}>
         {count === 0 ? 'CLICK TO SPAWN DUCK' : `${count} / ${MAX_DUCKS}`}
       </span>

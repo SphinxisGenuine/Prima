@@ -6,6 +6,7 @@ import { PullCord } from './PullCord'
 import { Bookshelf } from './Bookshelf'
 import { AmbientAudio } from './AmbientAudio'
 import { FluidBackground } from './components/FluidBackground'
+import { useFluidEnergy } from './components/useFluidEnergy'
 import { DuckLake } from './components/DuckLake'
 import './App.css'
 
@@ -24,6 +25,7 @@ function App() {
   const [copied, setCopied] = useState(false)
   const [cordVisible, setCordVisible] = useState(false)
   const [cordPulled, setCordPulled] = useState(false)
+  const fluidEnergy = useFluidEnergy()
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const trackRef = useRef<HTMLElement>(null)
   const textRef = useRef<HTMLDivElement>(null)
@@ -39,12 +41,21 @@ function App() {
   const themeRectRef = useRef<HTMLDivElement>(null)
   const designFluidRef = useRef<HTMLDivElement>(null)
   const designPageRef = useRef<HTMLDivElement>(null)
+  const finalSectionRef = useRef<HTMLElement>(null)
+  const finalInnerRef = useRef<HTMLDivElement>(null)
   const arrowPathRef = useRef<SVGPathElement>(null)
-  const arrowHeadRef = useRef<SVGPathElement>(null)
+  const arrowHeadRef = useRef<SVGSVGElement>(null)
+  const threadRef = useRef<HTMLDivElement>(null)
   const lakeRippleRef = useRef<((u: number, v: number, strength?: number) => void) | null>(null)
   const lenisRef = useRef<Lenis | null>(null)
+  const scrollVelocityRef = useRef(0)
   const copyTimerRef = useRef<number | null>(null)
   const cordShownRef = useRef(false)
+  const cordPulledRef = useRef(false)
+
+  useEffect(() => {
+    cordPulledRef.current = cordPulled
+  }, [cordPulled])
 
   useEffect(() => {
     const canvas = canvasRef.current
@@ -68,9 +79,19 @@ function App() {
     let frameCount = 0
 
     // ----- smooth scrolling: Lenis is the ONLY smoother (no extra scrub lag on top) -----
-    const lenis = new Lenis({ lerp: 0.09, smoothWheel: true })
+    const lenis = new Lenis({ lerp: 0.085, smoothWheel: true, wheelMultiplier: 0.78 })
     lenisRef.current = lenis
-    lenis.on('scroll', ScrollTrigger.update)
+    lenis.on('scroll', (e: { velocity: number; progress: number }) => {
+      ScrollTrigger.update()
+      scrollVelocityRef.current = e.velocity
+      if (threadRef.current) {
+        // Before PullCord is pulled, pause thread progress at ~58% until the lamp is lit
+        const pct = cordPulledRef.current
+          ? Math.min(100, e.progress * 100)
+          : Math.min(58, e.progress * 58)
+        threadRef.current.style.width = `${pct.toFixed(2)}%`
+      }
+    })
     const onTick = (t: number) => lenis.raf(t * 1000)
     gsap.ticker.add(onTick)
     gsap.ticker.lagSmoothing(0)
@@ -383,6 +404,27 @@ function App() {
           )
         }
       }
+
+      // Subtle entrance transition into the final concluding page
+      const finalSection = finalSectionRef.current
+      const finalInner = finalInnerRef.current
+      if (finalSection && finalInner) {
+        gsap.fromTo(
+          finalInner,
+          { opacity: 0, y: 26 },
+          {
+            opacity: 1,
+            y: 0,
+            ease: 'power2.out',
+            scrollTrigger: {
+              trigger: finalSection,
+              start: 'top 78%',
+              end: 'top 32%',
+              scrub: true,
+            },
+          },
+        )
+      }
     })
 
     ScrollTrigger.refresh()
@@ -392,10 +434,55 @@ function App() {
     }
   }, [cordPulled])
 
+  // Subtle damped mouse parallax (±5px opposite to cursor) on revealed panel & bookshelf
+  useEffect(() => {
+    const endLayer = endLayerRef.current
+    if (!cordVisible || !cordPulled || !endLayer) return
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+
+    let targetX = 0
+    let targetY = 0
+    let curX = 0
+    let curY = 0
+    let rafId = 0
+
+    const onMove = (e: MouseEvent) => {
+      targetX = (e.clientX / Math.max(window.innerWidth, 1) - 0.5) * -10
+      targetY = (e.clientY / Math.max(window.innerHeight, 1) - 0.5) * -10
+    }
+
+    const tick = () => {
+      rafId = requestAnimationFrame(tick)
+      curX += (targetX - curX) * 0.08
+      curY += (targetY - curY) * 0.08
+      endLayer.style.setProperty('--px', `${curX.toFixed(2)}px`)
+      endLayer.style.setProperty('--py', `${curY.toFixed(2)}px`)
+    }
+
+    window.addEventListener('mousemove', onMove, { passive: true })
+    rafId = requestAnimationFrame(tick)
+
+    return () => {
+      cancelAnimationFrame(rafId)
+      window.removeEventListener('mousemove', onMove)
+      endLayer.style.removeProperty('--px')
+      endLayer.style.removeProperty('--py')
+    }
+  }, [cordVisible, cordPulled])
+
   return (
     <>
       <FluidBackground />
+      <div
+        ref={threadRef}
+        className={`scroll-thread${cordVisible && !cordPulled ? ' gated' : ''}`}
+        aria-hidden="true"
+      />
       <div id="loader" className={loaderDone ? 'done' : undefined}>
+        <div className="loader-monogram" aria-hidden="true">
+          V
+        </div>
+        <div className="loader-epigraph">SYSTEMS &middot; FIRST PRINCIPLES</div>
         <div id="pct" ref={pctRef}>
           0%
         </div>
@@ -413,6 +500,7 @@ function App() {
           </div>
 
           <div className="text" id="text" ref={textRef}>
+            <small>I &middot; SYSTEMS &amp; CRAFT</small>
             <h1>Visuruthikkumararayan</h1>
             <p>
               I have a deep passion for learning about complex systems. I always want to know how
@@ -424,8 +512,27 @@ function App() {
             </p>
           </div>
 
-          <div className="stage-end-layer" ref={endLayerRef}>
-            <div className={`lamp-glow${cordVisible && cordPulled ? ' on' : ''}`} aria-hidden="true" />
+          <div
+            className="stage-end-layer"
+            ref={endLayerRef}
+            style={{ '--fluid-energy': fluidEnergy.toFixed(3) } as React.CSSProperties}
+          >
+            <div
+              className={`lamp-glow${cordVisible && cordPulled ? ' on' : ''}`}
+              style={
+                cordVisible && cordPulled
+                  ? { opacity: Math.min(1, 0.85 + fluidEnergy * 0.35) }
+                  : undefined
+              }
+              aria-hidden="true"
+            >
+              <span className="dust-mote m1" />
+              <span className="dust-mote m2" />
+              <span className="dust-mote m3" />
+              <span className="dust-mote m4" />
+              <span className="dust-mote m5" />
+              <span className="dust-mote m6" />
+            </div>
 
             <div className="exit-left" ref={exitLeftRef}>
               <div
@@ -454,6 +561,7 @@ function App() {
               visible={cordVisible}
               revealed={cordPulled}
               onPull={() => setCordPulled((prev) => !prev)}
+              scrollVelocityRef={scrollVelocityRef}
             />
 
             <div className="exit-right" ref={exitRightRef}>
@@ -469,13 +577,17 @@ function App() {
                 <path
                   ref={arrowPathRef}
                   className="curvy-arrow-path"
-                  d="M 24 38 C 175 72, 320 185, 460 260 C 560 315, 595 190, 500 185 C 405 180, 410 315, 525 340 C 675 372, 825 452, 955 565"
+                  vectorEffect="non-scaling-stroke"
+                  d="M 24 38 C 175 72, 320 185, 460 260 C 560 315, 595 190, 500 185 C 405 180, 410 315, 520 345 C 585 365, 560 555, 740 568 C 845 575, 915 570, 965 568"
                 />
-                <path
-                  ref={arrowHeadRef}
-                  className="curvy-arrow-head"
-                  d="M 938 562 L 957 567 L 951 548"
-                />
+              </svg>
+              <svg
+                ref={arrowHeadRef}
+                className="curvy-arrow-head-svg"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
+                <path className="curvy-arrow-head" d="M 6 5 L 18 12 L 6 19" />
               </svg>
             </div>
           </div>
@@ -490,37 +602,133 @@ function App() {
           <section className="theme-transition-track" ref={themeTrackRef}>
             <div className="theme-stage">
               <div className="theme-rect" ref={themeRectRef} aria-hidden="true" />
-              <div className="design-fluid-frame" ref={designFluidRef}>
-                <FluidBackground
-                  contained
-                  onRippleReady={(spawn) => {
-                    lakeRippleRef.current = spawn
-                  }}
-                />
-                <DuckLake
-                  onEmitRipple={(u, v, strength) => lakeRippleRef.current?.(u, v, strength)}
-                />
+              <div className="design-passe-partout" ref={designFluidRef}>
+                <span className="mat-corner tl" aria-hidden="true" />
+                <span className="mat-corner tr" aria-hidden="true" />
+                <span className="mat-corner bl" aria-hidden="true" />
+                <span className="mat-corner br" aria-hidden="true" />
+                <div className="design-fluid-frame">
+                  <FluidBackground
+                    contained
+                    onRippleReady={(spawn) => {
+                      lakeRippleRef.current = spawn
+                    }}
+                  />
+                  <DuckLake
+                    onEmitRipple={(u, v, strength) => lakeRippleRef.current?.(u, v, strength)}
+                    scrollVelocityRef={scrollVelocityRef}
+                  />
+                </div>
+                <div className="mat-caption">FIG. 01 &mdash; STILLWATER STUDY &middot; CLICK TO STIR</div>
               </div>
               <div className="design-page" ref={designPageRef}>
                 <small>HOW I DESIGN</small>
-                <h2>Clarity from First Principles</h2>
+                <h2>Design as a Language</h2>
                 <p>
-                  Good design is not decoration added at the end—it is the visible shape of a
-                  system that has been understood down to its fundamentals.
+                  When I think of design, I don&rsquo;t see it as something made merely to please
+                  the eye&mdash;it is visual storytelling. Every placement should carry meaning and
+                  communicate something intentional, so the core message of the product is
+                  understood clearly.
                 </p>
                 <p>
-                  Every interaction should feel inevitable: minimal friction, deliberate pacing,
-                  and a quiet precision where every detail earns its place.
+                  Design is a language. It expresses our motto and our philosophy&mdash;every
+                  button, every hero section, and every detail on the page should be placed with
+                  purpose.
                 </p>
               </div>
             </div>
           </section>
 
-          <section className="after" id="more">
-            <h2>Beyond the Surface</h2>
-            <p>
-              More work, experiments, and system breakdowns continue here in the light theme.
-            </p>
+          <section className="after" id="more" ref={finalSectionRef}>
+            <div className="final-inner" ref={finalInnerRef}>
+              <div className="final-rule" aria-hidden="true" />
+              <small>TO CONCLUDE</small>
+              <h2>Still Learning, Always Scaling</h2>
+              <p>
+                At the core of everything I do, I love systems&mdash;I love scaling them, tracing
+                how they behave under pressure, and identifying the bottlenecks that hold them back.
+              </p>
+              <p>
+                I&rsquo;m still learning and growing every day, actively seeking out harder
+                problems to tackle so I can become stronger. More than anything, I want to be in a
+                place where I can genuinely make a difference&mdash;and learn deeply by facing real
+                people and real customers.
+              </p>
+
+              {/* Put your resume image in public/resume.png */}
+              <div className="final-links">
+                <a
+                  className="final-link-card"
+                  href="https://x.com/SphinxisGenuine"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <div className="final-link-top">
+                    <span className="final-link-num" aria-hidden="true">
+                      01
+                    </span>
+                    <span className="final-link-label">01 &middot; JOURNAL</span>
+                    <strong className="final-link-title">
+                      <span className="final-link-title-text">Twitter / X</span>
+                    </strong>
+                    <span className="final-link-desc">
+                      My everyday journey and the things I&rsquo;ve learned along the way.
+                    </span>
+                  </div>
+                  <span className="final-link-arrow" aria-hidden="true">
+                    &rarr;
+                  </span>
+                </a>
+
+                <a
+                  className="final-link-card"
+                  href="https://github.com/SphinxisGenuine/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <div className="final-link-top">
+                    <span className="final-link-num" aria-hidden="true">
+                      02
+                    </span>
+                    <span className="final-link-label">02 &middot; CODE</span>
+                    <strong className="final-link-title">
+                      <span className="final-link-title-text">GitHub</span>
+                    </strong>
+                    <span className="final-link-desc">
+                      Systems, experiments, and code I&rsquo;ve built.
+                    </span>
+                  </div>
+                  <span className="final-link-arrow" aria-hidden="true">
+                    &rarr;
+                  </span>
+                </a>
+
+                <a
+                  className="final-link-card"
+                  href="/resume.png"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <div className="final-link-top">
+                    <span className="final-link-num" aria-hidden="true">
+                      03
+                    </span>
+                    <span className="final-link-label">03 &middot; PROFILE</span>
+                    <strong className="final-link-title">
+                      <span className="final-link-title-text">Resume</span>
+                    </strong>
+                    <span className="final-link-desc">
+                      Background, experience, and skills at a glance.
+                    </span>
+                  </div>
+                  <span className="final-link-arrow" aria-hidden="true">
+                    &rarr;
+                  </span>
+                </a>
+              </div>
+
+              <div className="final-signoff">VISURUTHIKKUMARARAYAN</div>
+            </div>
           </section>
         </>
       )}
